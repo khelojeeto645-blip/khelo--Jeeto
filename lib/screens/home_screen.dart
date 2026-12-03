@@ -16,7 +16,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _navIdx = 1; // Library Active by default
+  int _navIdx = 1;
   int _coins = 0;
   int _gamesPlayed = 0;
   bool _soundOn = true;
@@ -27,7 +27,7 @@ class _HomeScreenState extends State<HomeScreen> {
   InterstitialAd? _interstitialAd;
   DateTime _lastAdShown = DateTime.fromMillisecondsSinceEpoch(0);
 
-  final List> _games = [
+  final List _games = [
     {'id': 0, 'title': 'NEON ECLIPSE', 'sub': 'Space Dodge', 'icon': Icons.rocket_launch_rounded, 'c1': const Color(0xFF0EA5E9), 'c2': const Color(0xFF6366F1)},
     {'id': 1, 'title': 'QUANTUM CUBE', 'sub': 'Pattern Puzzle', 'icon': Icons.view_in_ar_rounded, 'c1': const Color(0xFF2563EB), 'c2': const Color(0xFF1D4ED8)},
     {'id': 2, 'title': 'RUNE RUNNER', 'sub': 'Temple Jump', 'icon': Icons.directions_run_rounded, 'c1': const Color(0xFF10B981), 'c2': const Color(0xFF047857)},
@@ -76,7 +76,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _coins += earnedPoints;
       _gamesPlayed++;
     });
-    // Policy-safe 90-second cooldown between interstitial ads
     final now = DateTime.now();
     if (_interstitialAd != null && now.difference(_lastAdShown).inSeconds >= 90) {
       _lastAdShown = now;
@@ -94,7 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openGame(Map<String, dynamic> game) {
+  void _openGame(Map game) {
     final id = game['id'] as int;
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -128,7 +127,6 @@ class _HomeScreenState extends State<HomeScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Top Header Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
               child: Row(
@@ -190,7 +188,6 @@ class _HomeScreenState extends State<HomeScreen> {
               child: IndexedStack(
                 index: _navIdx,
                 children: [
-                  // TAB 0: HOME
                   ListView(
                     padding: const EdgeInsets.all(18),
                     children: [
@@ -210,7 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             const Text('Dodge incoming laser walls & collect energy orbs!', style: TextStyle(color: Colors.white70, fontSize: 13)),
                             const SizedBox(height: 14),
                             ElevatedButton(
-                              onPressed: () => _openGame(_games[0]),
+                              onPressed: () => _openGame(_games[0] as Map),
                               style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent, foregroundColor: Colors.black),
                               child: const Text('PLAY NOW', style: TextStyle(fontWeight: FontWeight.bold)),
                             ),
@@ -228,7 +225,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
 
-                  // TAB 1: GAME LIBRARY (3x2 Grid)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: Column(
@@ -247,7 +243,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               childAspectRatio: 0.88,
                             ),
                             itemBuilder: (_, i) {
-                              final g = filtered[i];
+                              final g = filtered[i] as Map;
                               return Container(
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
@@ -300,7 +296,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
 
-                  // TAB 2: LEADERBOARD
                   ListView(
                     padding: const EdgeInsets.all(18),
                     children: [
@@ -314,7 +309,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
 
-                  // TAB 3: PROFILE
                   ListView(
                     padding: const EdgeInsets.all(18),
                     children: [
