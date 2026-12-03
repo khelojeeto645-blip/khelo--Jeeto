@@ -5,8 +5,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import '../config/app_config.dart';
+import 'mini_games.dart';
 
 class HomeScreen extends StatefulWidget {
   final bool darkMode;
@@ -19,41 +19,29 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
   int _tab = 0;
-  int _coins = 0;
-  int _adsToday = 0;
+  int _selectedGame = 0;
+  int _stars = 0;
+  int _gamesPlayed = 0;
   int _quizCorrect = 0;
   int _quizWrong = 0;
   int _quizIdx = 0;
   bool _quizAnswered = false;
   String _quizFeedback = '';
-  String _myReferCode = 'KJ-USER99';
-  bool _referralClaimed = false;
-  RewardedAd? _rewardedAd;
+  InterstitialAd? _interstitialAd;
 
   late AnimationController _wheelCtrl;
   double _currentAngle = 0;
   double _targetAngle = 0;
   bool _isSpinning = false;
-  int _activeSeconds = 0;
-  int _quickAdCooldown = 0;
-  Timer? _timer;
 
   final List<int> _spinValues = [10, 20, 30, 40, 50];
   final List<Color> _spinColors = const [
-    Color(0xFF10B981),
-    Color(0xFF3B82F6),
-    Color(0xFFF59E0B),
-    Color(0xFF8B5CF6),
-    Color(0xFFEC4899),
+    Color(0xFF10B981), Color(0xFF3B82F6), Color(0xFFF59E0B), Color(0xFF8B5CF6), Color(0xFFEC4899),
   ];
 
   final List<String> _tttBoard = List.filled(9, '');
   bool _tttOver = false;
   String _tttStatus = '';
-
-  final _upiCtrl = TextEditingController();
-  final _referInputCtrl = TextEditingController();
-  int _selectedWithdrawAmt = 10;
 
   final List _quizQuestions = [
     {'q': '1. In which year did India win its first Cricket World Cup?', 'opts': ['1979', '1983', '1987', '2007'], 'ans': 1},
@@ -83,24 +71,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           _currentAngle = _currentAngle + (_targetAngle - _currentAngle) * t * 0.15;
         });
       });
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() {
-          _activeSeconds++;
-          if (_quickAdCooldown > 0) _quickAdCooldown--;
-        });
-      }
-    });
     _loadUserData();
-    _loadRewardedAd();
+    _loadInterstitial();
   }
 
   @override
   void dispose() {
     _wheelCtrl.dispose();
-    _timer?.cancel();
-    _upiCtrl.dispose();
-    _referInputCtrl.dispose();
+    _interstitialAd?.dispose();
     super.dispose();
   }
 
@@ -110,52 +88,37 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     try {
       final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
       if (doc.exists && mounted) {
-        setState(() {
-          _coins = (doc.data()?['coins'] ?? 0) as int;
-          _adsToday = (doc.data()?['adsWatchedToday'] ?? 0) as int;
-          _myReferCode = (doc.data()?['myReferCode'] ?? 'KJ-USER99') as String;
-          _referralClaimed = (doc.data()?['referralClaimed'] ?? false) as bool;
-        });
+        setState(() => _stars = (doc.data()?['coins'] ?? 0) as int);
       }
     } catch (_) {}
   }
 
-  void _loadRewardedAd() {
-    RewardedAd.load(
-      adUnitId: AppConfig.rewardedAdUnitId,
+  void _loadInterstitial() {
+    InterstitialAd.load(
+      adUnitId: AppConfig.interstitialAdUnitId,
       request: const AdRequest(),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) => _rewardedAd = ad,
-        onAdFailedToLoad: (_) => _rewardedAd = null,
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (ad) => _interstitialAd = ad,
+        onAdFailedToLoad: (_) => _interstitialAd = null,
       ),
     );
   }
 
-  void _showRewardedAd(VoidCallback onReward) {
-    if (_adsToday >= AppConfig.maxDailyAds) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Daily limit (12 Ads) reached!')));
-      return;
-    }
-    if (_rewardedAd == null) {
-      _loadRewardedAd();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ad loading... please try again in 2 seconds.')));
-      return;
-    }
-    _rewardedAd!.show(onUserEarnedReward: (_, __) {
-      setState(() => _adsToday += 1);
-      onReward();
-      _loadRewardedAd();
+  Future<void> _addStars(int amount) async {
+    setState(() {
+      _stars += amount;
+      _gamesPlayed++;
     });
-  }
-
-  Future<void> _addCoins(int amount) async {
+    if (_gamesPlayed % 3 == 0 && _interstitialAd != null) {
+      _interstitialAd!.show();
+      _interstitialAd = null;
+      _loadInterstitial();
+    }
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
-    setState(() => _coins += amount);
     try {
       await FirebaseFirestore.instance.collection('users').doc(uid).set({
         'coins': FieldValue.increment(amount),
-        'adsWatchedToday': _adsToday,
       }, SetOptions(merge: true));
     } catch (_) {}
   }
@@ -169,48 +132,139 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     await _wheelCtrl.forward();
     setState(() => _isSpinning = false);
     final won = _spinValues[idx];
-    _showRewardedAd(() => _addCoins(won));
-  }
-
-  void _answerQuiz(int selectedIdx, int correctIdx) {
-    if (_quizAnswered) return;
-    setState(() {
-      _quizAnswered = true;
-      if (selectedIdx == correctIdx) {
-        _quizCorrect++;
-        _quizFeedback = 'Correct! Watch Ad to claim +25 Coins.';
-      } else {
-        _quizWrong++;
-        _quizFeedback = 'Wrong Answer! Score record updated.';
-      }
-    });
-    if (selectedIdx == correctIdx) {
-      _showRewardedAd(() => _addCoins(25));
+    await _addStars(won);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('You scored +$won Stars!')));
     }
   }
 
-  String _format12HrCountdown() {
-    final now = DateTime.now();
-    final remSec = (11 - (now.hour % 12)) * 3600 + (59 - now.minute) * 60 + (59 - now.second);
-    final hh = (remSec ~/ 3600).toString().padLeft(2, '0');
-    final mm = ((remSec % 3600) ~/ 60).toString().padLeft(2, '0');
-    final ss = (remSec % 60).toString().padLeft(2, '0');
-    return '$hh:$mm:$ss';
-  }
-
-  String _formatActiveTime() {
-    final m = (_activeSeconds ~/ 60).toString().padLeft(2, '0');
-    final s = (_activeSeconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
+  Widget _buildActiveGame() {
+    switch (_selectedGame) {
+      case 0:
+        return Column(
+          children: [
+            const Icon(Icons.arrow_drop_down, size: 32),
+            SizedBox(
+              width: 180,
+              height: 180,
+              child: Transform.rotate(
+                angle: _currentAngle,
+                child: CustomPaint(painter: _WheelPainter(_spinValues, _spinColors)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _isSpinning ? null : _spinWheel,
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+                child: Text(_isSpinning ? 'Spinning...' : 'Spin Wheel (+10 to 50 Stars)'),
+              ),
+            ),
+          ],
+        );
+      case 1:
+        return Column(
+          children: [
+            SizedBox(
+              width: 210,
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: 9,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 8, crossAxisSpacing: 8),
+                itemBuilder: (_, i) => ElevatedButton(
+                  onPressed: _tttOver || _tttBoard[i].isNotEmpty ? null : () => _playTtt(i),
+                  style: ElevatedButton.styleFrom(padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  child: Text(_tttBoard[i], style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: _tttBoard[i] == 'X' ? const Color(0xFF059669) : const Color(0xFFE11D48))),
+                ),
+              ),
+            ),
+            if (_tttStatus.isNotEmpty) ...[const SizedBox(height: 10), Text(_tttStatus, style: const TextStyle(fontWeight: FontWeight.bold))],
+            if (_tttOver) ...[
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () => setState(() {
+                  _tttBoard.fillRange(0, 9, '');
+                  _tttOver = false;
+                  _tttStatus = '';
+                }),
+                child: const Text('Play Again'),
+              ),
+            ],
+          ],
+        );
+      case 2:
+        final q = _quizQuestions[_quizIdx % _quizQuestions.length];
+        final opts = q['opts'] as List<String>;
+        final ans = q['ans'] as int;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Correct: $_quizCorrect | Wrong: $_quizWrong', style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text(q['q'] as String, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+            const SizedBox(height: 10),
+            for (int i = 0; i < opts.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: OutlinedButton(
+                  onPressed: _quizAnswered ? null : () {
+                    setState(() {
+                      _quizAnswered = true;
+                      if (i == ans) {
+                        _quizCorrect++;
+                        _quizFeedback = 'Correct! +25 Stars';
+                        _addStars(25);
+                      } else {
+                        _quizWrong++;
+                        _quizFeedback = 'Wrong Answer!';
+                      }
+                    });
+                  },
+                  child: Align(alignment: Alignment.centerLeft, child: Text(opts[i])),
+                ),
+              ),
+            if (_quizFeedback.isNotEmpty) ...[
+              Text(_quizFeedback, style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () => setState(() {
+                  _quizIdx++;
+                  _quizAnswered = false;
+                  _quizFeedback = '';
+                }),
+                child: const Text('Next Question →'),
+              ),
+            ],
+          ],
+        );
+      case 3:
+        return MemoryGameWidget(onWin: _addStars);
+      case 4:
+        return ColorRushWidget(onFinish: _addStars);
+      case 5:
+        return MathBlitzWidget(onCorrect: _addStars);
+      case 6:
+        return NumberGuessWidget(onWin: _addStars);
+      default:
+        return RpsGameWidget(onWin: _addStars);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final rupees = (_coins / AppConfig.coinsPerRupee).toStringAsFixed(2);
-    final q = _quizQuestions[_quizIdx % _quizQuestions.length];
-    final opts = q['opts'] as List<String>;
-    final ans = q['ans'] as int;
+    final games = [
+      {'name': 'Spin Wheel', 'icon': Icons.disc_full},
+      {'name': 'Tic-Tac-Toe', 'icon': Icons.grid_3x3},
+      {'name': 'GK Quiz', 'icon': Icons.quiz},
+      {'name': 'Memory Flip', 'icon': Icons.style},
+      {'name': 'Color Rush', 'icon': Icons.palette},
+      {'name': 'Math Blitz', 'icon': Icons.calculate},
+      {'name': 'Number Guess', 'icon': Icons.pin},
+      {'name': 'Rock Paper', 'icon': Icons.pan_tool},
+    ];
 
     return Scaffold(
       body: Column(
@@ -219,72 +273,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(20, 44, 20, 18),
             decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF047857), Color(0xFF065F46)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              gradient: LinearGradient(colors: [Color(0xFF047857), Color(0xFF065F46)]),
               borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
             ),
-            child: Column(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('KHELO & JEETO', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.6)),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(20)),
-                          child: Text(_formatActiveTime(), style: const TextStyle(color: Colors.white, fontSize: 11, fontFamily: 'monospace')),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(20)),
-                          child: Text('Ads: $_adsToday/${AppConfig.maxDailyAds}', style: const TextStyle(color: Colors.white, fontSize: 11)),
-                        ),
-                      ],
-                    ),
+                    const Text('KHELO & JEETO ARCADE', style: TextStyle(color: Color(0xFFA7F3D0), fontWeight: FontWeight.w700, fontSize: 12)),
+                    Text('★ $_stars Stars', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
                   ],
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Your Coin Wallet', style: TextStyle(color: Color(0xFFA7F3D0), fontSize: 12)),
-                        Text('$_coins Coins', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
-                        Text('Value: ₹$rupees (200 Coins = ₹1)', style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 12)),
-                      ],
-                    ),
-                    ElevatedButton.icon(
-                      onPressed: _quickAdCooldown > 0
-                          ? null
-                          : () => _showRewardedAd(() {
-                                _addCoins(50);
-                                setState(() => _quickAdCooldown = 240);
-                              }),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFFBBF24),
-                        foregroundColor: const Color(0xFF0F172A),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                      icon: Icon(_quickAdCooldown > 0 ? Icons.timer : Icons.play_circle_fill, size: 20),
-                      label: Text(
-                        _quickAdCooldown > 0
-                            ? 'Wait\n${(_quickAdCooldown ~/ 60).toString().padLeft(2, '0')}:${(_quickAdCooldown % 60).toString().padLeft(2, '0')}'
-                            : '+50 Coins\nWatch Ad',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
-                ),
+                Chip(label: Text('Games: $_gamesPlayed')),
               ],
             ),
           ),
@@ -293,337 +295,87 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             child: IndexedStack(
               index: _tab,
               children: [
+                // TAB 0: 8-GAME ARCADE
                 ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.grey.withOpacity(0.25)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Row(children: [
-                            Icon(Icons.timer, size: 18, color: Color(0xFF059669)),
-                            SizedBox(width: 6),
-                            Text('12-Hr Bonus Reset:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                          ]),
-                          Text(_format12HrCountdown(), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF059669), fontFamily: 'monospace')),
-                        ],
+                    SizedBox(
+                      height: 82,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: games.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, i) {
+                          final selected = _selectedGame == i;
+                          return ChoiceChip(
+                            selected: selected,
+                            onSelected: (_) => setState(() => _selectedGame = i),
+                            avatar: Icon(games[i]['icon'] as IconData, size: 18),
+                            label: Text(games[i]['name'] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(height: 14),
-
+                    const SizedBox(height: 12),
                     Card(
                       elevation: 2,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                       child: Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            const Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text('Daily Spin & Win', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                                Chip(label: Text('10–50 Coins', style: TextStyle(fontSize: 11))),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            const Icon(Icons.arrow_drop_down, size: 32, color: Colors.black87),
-                            SizedBox(
-                              width: 190,
-                              height: 190,
-                              child: Transform.rotate(
-                                angle: _currentAngle,
-                                child: CustomPaint(
-                                  painter: _WheelPainter(_spinValues, _spinColors),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton(
-                                onPressed: _isSpinning ? null : _spinWheel,
-                                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
-                                child: Text(_isSpinning ? 'Spinning...' : 'Spin Now'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    Card(
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text('Tic-Tac-Toe (Medium)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                                Text('Win: +30 Coins', style: TextStyle(color: Color(0xFF4F46E5), fontWeight: FontWeight.bold, fontSize: 12)),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Center(
-                              child: SizedBox(
-                                width: 210,
-                                child: GridView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  itemCount: 9,
-                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 8, crossAxisSpacing: 8),
-                                  itemBuilder: (_, i) => ElevatedButton(
-                                    onPressed: _tttOver || _tttBoard[i].isNotEmpty ? null : () => _playTtt(i),
-                                    style: ElevatedButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    child: Text(
-                                      _tttBoard[i],
-                                      style: TextStyle(
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.w800,
-                                        color: _tttBoard[i] == 'X' ? const Color(0xFF059669) : const Color(0xFFE11D48),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (_tttStatus.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              Center(child: Text(_tttStatus, style: const TextStyle(fontWeight: FontWeight.w600))),
-                            ],
-                            if (_tttOver) ...[
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  onPressed: () => setState(() {
-                                    _tttBoard.fillRange(0, 9, '');
-                                    _tttOver = false;
-                                    _tttStatus = '';
-                                  }),
-                                  child: const Text('Play Again'),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    Card(
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Cricket & GK Quiz', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                                Text('Correct: $_quizCorrect | Wrong: $_quizWrong', style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold, fontSize: 12)),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Text(q['q'] as String, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                            const SizedBox(height: 10),
-                            for (int i = 0; i < opts.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 6),
-                                child: OutlinedButton(
-                                  onPressed: _quizAnswered ? null : () => _answerQuiz(i, ans),
-                                  child: Align(alignment: Alignment.centerLeft, child: Text(opts[i])),
-                                ),
-                              ),
-                            if (_quizFeedback.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text(_quizFeedback, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                              const SizedBox(height: 8),
-                              FilledButton(
-                                onPressed: () => setState(() {
-                                  _quizIdx++;
-                                  _quizAnswered = false;
-                                  _quizFeedback = '';
-                                }),
-                                child: const Text('Next Question →'),
-                              ),
-                            ],
-                          ],
-                        ),
+                        child: _buildActiveGame(),
                       ),
                     ),
                   ],
                 ),
 
-                Padding(
+                // TAB 1: TROPHIES & HIGH SCORES
+                ListView(
                   padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text('UPI Payment Withdraw (200 Coins = ₹1)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 12),
-                      TextField(controller: _upiCtrl, decoration: const InputDecoration(labelText: 'Enter UPI ID (e.g. name@okicici)', border: OutlineInputBorder())),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        children: [10, 20, 30, 100].map((amt) => ChoiceChip(
-                          label: Text('₹$amt'),
-                          selected: _selectedWithdrawAmt == amt,
-                          onSelected: (_) => setState(() => _selectedWithdrawAmt = amt),
-                        )).toList(),
+                  children: [
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.emoji_events, color: Color(0xFFF59E0B), size: 36),
+                        title: Text('Total Game Stars: $_stars', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('Quiz Correct: $_quizCorrect | Games Played: $_gamesPlayed'),
                       ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () async {
-                          final needed = _selectedWithdrawAmt * AppConfig.coinsPerRupee;
-                          if (_coins < needed || !_upiCtrl.text.contains('@')) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Need $needed Coins and a valid UPI ID.')));
-                            return;
-                          }
-                          await FirebaseFirestore.instance.collection('withdrawals').add({
-                            'uid': user?.uid,
-                            'upiId': _upiCtrl.text.trim(),
-                            'amountInr': _selectedWithdrawAmt,
-                            'coins': needed,
-                            'status': 'Pending',
-                            'createdAt': FieldValue.serverTimestamp(),
-                          });
-                          await _addCoins(-needed);
-                          if (mounted) setState(() => _tab = 2);
-                        },
-                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
-                        child: Text('Withdraw ₹$_selectedWithdrawAmt via UPI'),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: ListTile(
+                        leading: Icon(Icons.verified, color: _stars >= 100 ? const Color(0xFF059669) : Colors.grey),
+                        title: const Text('Bronze Gamer Badge (100+ Stars)'),
+                        trailing: Text(_stars >= 100 ? 'Unlocked' : 'Locked'),
                       ),
-                    ],
-                  ),
+                    ),
+                    Card(
+                      child: ListTile(
+                        leading: Icon(Icons.military_tech, color: _stars >= 500 ? const Color(0xFF2563EB) : Colors.grey),
+                        title: const Text('Pro Champion Badge (500+ Stars)'),
+                        trailing: Text(_stars >= 500 ? 'Unlocked' : 'Locked'),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () => Share.share('I scored $_stars Stars in Khelo & Jeeto Arcade! Challenge me!'),
+                      icon: const Icon(Icons.share),
+                      label: const Text('Challenge Friends on WhatsApp'),
+                    ),
+                  ],
                 ),
 
-                StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('withdrawals')
-                      .where('uid', isEqualTo: user?.uid)
-                      .snapshots(),
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      return Center(child: Text('Could not load history: ${snap.error}'));
-                    }
-                    if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    final docs = List<QueryDocumentSnapshot>.from(snap.data?.docs ?? []);
-                    docs.sort((a, b) {
-                      final t1 = (a.data() as Map)['createdAt'] as Timestamp?;
-                      final t2 = (b.data() as Map)['createdAt'] as Timestamp?;
-                      return (t2?.millisecondsSinceEpoch ?? 0).compareTo(t1?.millisecondsSinceEpoch ?? 0);
-                    });
-                    if (docs.isEmpty) {
-                      return const Center(child: Text('No UPI payouts yet. Withdraw ₹10+ from Withdraw tab.'));
-                    }
-                    return ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: docs.length,
-                      itemBuilder: (_, i) {
-                        final d = docs[i].data() as Map;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                QrImageView(data: 'upi:${d['upiId']}|amt:${d['amountInr']}', size: 64, backgroundColor: Colors.white),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text('UPI: ${d['upiId']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                      Text('Status: ${d['status']}', style: const TextStyle(fontSize: 12)),
-                                    ],
-                                  ),
-                                ),
-                                Text('₹${d['amountInr']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Color(0xFF059669))),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-
+                // TAB 2: SETTINGS
                 ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     ListTile(
                       leading: const CircleAvatar(backgroundColor: Color(0xFF059669), child: Icon(Icons.mail, color: Colors.white)),
-                      title: Text(user?.email ?? 'Not logged in', style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text('Verified Gmail Account'),
+                      title: Text(user?.email ?? 'Player', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('Signed In Account'),
                     ),
                     SwitchListTile(
                       title: const Text('Dark Mode (Eye Comfort)'),
                       value: widget.darkMode,
                       onChanged: widget.onThemeChanged,
-                    ),
-                    const Divider(),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Your Referral Code: $_myReferCode', style: const TextStyle(fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 6),
-                            Center(child: QrImageView(data: '${AppConfig.downloadBaseUrl}$_myReferCode', size: 100, backgroundColor: Colors.white)),
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton.icon(
-                                onPressed: () => Share.share('Download Khelo & Jeeto and use code $_myReferCode for 500 Coins: ${AppConfig.downloadBaseUrl}$_myReferCode'),
-                                icon: const Icon(Icons.share),
-                                label: const Text('Share on WhatsApp'),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(controller: _referInputCtrl, decoration: const InputDecoration(labelText: 'Enter Friend Code (KHELO500)', border: OutlineInputBorder())),
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton(
-                                onPressed: () async {
-                                  if (_referralClaimed) {
-                                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Referral already claimed!')));
-                                    return;
-                                  }
-                                  if (_referInputCtrl.text.trim().toUpperCase() == 'KHELO500') {
-                                    setState(() => _referralClaimed = true);
-                                    await _addCoins(500);
-                                    final uid = FirebaseAuth.instance.currentUser?.uid;
-                                    if (uid != null) {
-                                      await FirebaseFirestore.instance.collection('users').doc(uid).set({'referralClaimed': true}, SetOptions(merge: true));
-                                    }
-                                  }
-                                },
-                                child: const Text('Apply Referral Code (+500 Coins)'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
                     const SizedBox(height: 16),
                     FilledButton.tonal(
@@ -641,9 +393,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.gamepad), label: 'Games'),
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet), label: 'Withdraw'),
-          NavigationDestination(icon: Icon(Icons.history), label: 'History'),
+          NavigationDestination(icon: Icon(Icons.gamepad), label: '8 Games'),
+          NavigationDestination(icon: Icon(Icons.emoji_events), label: 'Trophies'),
           NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),
@@ -655,16 +406,16 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     if (_checkTttWin('X')) {
       setState(() {
         _tttOver = true;
-        _tttStatus = 'You Won! Watch Ad to claim +30 Coins.';
+        _tttStatus = 'You Won! +30 Stars';
       });
-      _showRewardedAd(() => _addCoins(30));
+      _addStars(30);
       return;
     }
     final empty = [for (int i = 0; i < 9; i++) if (_tttBoard[i].isEmpty) i];
     if (empty.isEmpty) {
       setState(() {
         _tttOver = true;
-        _tttStatus = 'Match Draw! No coins awarded.';
+        _tttStatus = 'Match Draw!';
       });
       return;
     }
@@ -673,7 +424,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     if (_checkTttWin('O')) {
       setState(() {
         _tttOver = true;
-        _tttStatus = 'You Lost! No coins awarded.';
+        _tttStatus = 'Bot Won! Try again.';
       });
     }
   }
